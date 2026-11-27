@@ -7,7 +7,6 @@ import plotly.graph_objects as go
 
 st.set_page_config(page_title="منظومة المستشعرات والبيانات الجوية", layout="wide")
 
-# تنسيق واجهة احترافي ومتجاوب مع الجوال والشاشات الكبيرة
 st.markdown(
     """
     <style>
@@ -205,7 +204,6 @@ def fetch_sensor_layers(lat, lon):
         }
 
 
-# العنوان والشريط الجانبي
 st.markdown("### منظومة الرصد الجوي وطبقات المستشعرات")
 
 with st.sidebar:
@@ -234,14 +232,12 @@ sensors = fetch_sensor_layers(lat, lon)
 if not sensors["ok"]:
     st.warning(f"تعذر الوصول الفوري للبيانات الحية، تم استخدام قيم احتياطية: {sensors.get('error', '')}")
 
-# بطاقات المؤشرات الأربع
 r1, r2, r3, r4 = st.columns(4)
 r1.metric("فارق الحرارة ليل/نهار (ΔT)", f"{sensors['delta_t']:.1f}°C", f"نهار {sensors['t_day']:.1f}° / ليل {sensors['t_night']:.1f}°")
 r2.metric("مستشعر الرطوبة", f"{sensors['moisture_pct']:.1f}%", sensors["moisture_src"])
 r3.metric("الأشعة فوق البنفسجية (UV)", f"{sensors['uv_now']:.1f}", f"الذروة: {sensors['uv_max']:.1f}")
 r4.metric("الإشعاع الشمسي / الأرضي", f"{sensors['sw_rad']:.0f} W/m²", f"أرضي: {sensors['lw_rad']:.0f} W/m²")
 
-# شريط معلومات مختصر للموقع والطبقة
 st.markdown(
     f"""
     <div class="status-bar">
@@ -259,7 +255,6 @@ aerial_img, tiles_ok = fetch_aerial_mosaic(
     lat, lon, delta, zoom=zoom, provider=provider, enhance_clarity=enhance_clarity
 )
 
-# بناء شبكة الطبقة
 nx, ny = 130, 130
 x_vals = np.linspace(lon_min, lon_max, nx)
 y_vals = np.linspace(lat_min, lat_max, ny)
@@ -295,7 +290,6 @@ else:
 
 fig = go.Figure()
 
-# الطبقة التحليلية مع مقياس مصغّر وأفقي في الأسفل
 fig.add_trace(
     go.Heatmap(
         x=x_vals,
@@ -318,7 +312,6 @@ fig.add_trace(
     )
 )
 
-# علامة الإحداثيات
 fig.add_trace(
     go.Scatter(
         x=[lon],
@@ -358,3 +351,12 @@ fig.update_layout(
     ),
     yaxis=dict(
         range=[lat_min, lat_max],
+        showgrid=False,
+        tickfont=dict(size=10),
+    ),
+    paper_bgcolor="#11161f",
+    plot_bgcolor="#11161f",
+    font=dict(color="#e6edf3"),
+)
+
+st.plotly_chart(fig, use_container_width=True)
