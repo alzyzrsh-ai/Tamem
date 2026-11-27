@@ -1,18 +1,9 @@
 import streamlit as st
 import numpy as np
-import matplotlib as mpl
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="تحليل الخرائط الحرارية والرطوبة", layout="wide")
 st.title("الخريطة الحرارية ومؤشر الرطوبة السطحية")
-
-def make_thermal_rgba(grid_2d, colormap_name="RdYlBu_r", opacity=0.72):
-    vmin, vmax = np.nanmin(grid_2d), np.nanmax(grid_2d)
-    norm = np.clip((grid_2d - vmin) / (vmax - vmin + 1e-9), 0, 1)
-    cmap = mpl.colormaps[colormap_name]
-    rgba = cmap(norm)
-    rgba[..., 3] = np.where(np.isnan(grid_2d), 0, opacity)
-    return (rgba * 255).astype(np.uint8)
 
 # إعدادات الموقع
 with st.sidebar:
@@ -20,34 +11,40 @@ with st.sidebar:
     lat = st.number_input("خط العرض (Latitude)", value=15.1738, format="%.6f")
     lon = st.number_input("خط الطول (Longitude)", value=44.0873, format="%.6f")
     delta = st.slider("نطاق التغطية (درجات)", min_value=0.005, max_value=0.05, value=0.015, step=0.005)
-    opacity = st.slider("شفافية الطبقة الحرارية", min_value=0.2, max_value=1.0, value=0.72, step=0.05)
+    opacity = st.slider("شفافية الطبقة الحرارية", min_value=0.2, max_value=1.0, value=0.75, step=0.05)
     flow_angle = st.slider("اتجاه التدفق المتوقع (درجة)", min_value=0, max_value=360, value=135, step=5)
     show_grid = st.checkbox("إظهار شبكة الإحداثيات", value=True)
-
-# توليد بيانات تجريبية (يمكن استبدالها ببيانات راستر LST / NDWI أو ملف مرفوع)
-y, x = np.mgrid[-1:1:200j, -1:1:200j]
-thermal_grid = (
-    34.5
-    - 6.5 * np.exp(-((x + 0.35) ** 2 + (y - 0.25) ** 2) / 0.14)
-    - 2.5 * np.exp(-((x - 0.20) ** 2 + (y + 0.40) ** 2) / 0.20)
-)
 
 lon_min, lon_max = lon - delta, lon + delta
 lat_min, lat_max = lat - delta, lat + delta
 
-rgba_img = make_thermal_rgba(thermal_grid, colormap_name="RdYlBu_r", opacity=opacity)
+# توليد شبكة إحداثيات وبيانات تجريبية (تُستبدل لاحقاً ببيانات الراستر الفعلية LST / NDWI)
+nx, ny = 150, 150
+x_vals = np.linspace(lon_min, lon_max, nx)
+y_vals = np.linspace(lat_min, lat_max, ny)
+xx, yy = np.meshgrid(x_vals, y_vals)
+
+nx_norm = (xx - lon) / max(delta, 1e-9)
+ny_norm = (yy - lat) / max(delta, 1e-9)
+
+thermal_grid = (
+    34.5
+    - 6.5 * np.exp(-((nx_norm + 0.35) ** 2 + (ny_norm - 0.25) ** 2) / 0.14)
+    - 2.5 * np.exp(-((nx_norm - 0.20) ** 2 + (ny_norm + 0.40) ** 2) / 0.20)
+)
 
 fig = go.Figure()
 
-# إضافة الطبقة الحرارية المرجّعة بالإحداثيات
+# الطبقة الحرارية + شريط الألوان الرسمي
 fig.add_trace(
-    go.Image(
-        z=rgba_img,
-        dx=(lon_max - lon_min) / rgba_img.shape[1],
-        dy=(lat_max - lat_min) / rgba_img.shape[0],
-        x0=lon_min,
-        y0=lat_min,
-        hovertemplate="خط الطول: %{x:.5f}<br>خط العرض: %{y:.5f}<extra></extra>",
+    go.Heatmap(
+        x=x_vals,
+        y=y_vals,
+        z=thermal_grid,
+        colorscale="RdYlBu_r",
+        opacity=opacity,
+        colorbar=dict(title="المؤشر"),
+        hovertemplate="خط الطول: %{x:.5f}<br>خط العرض: %{y:.5f}<br>القيمة: %{z:.2f}<extra></extra>",
     )
 )
 
@@ -96,27 +93,6 @@ fig.add_trace(
         text=["اتجاه التدفق"],
         textposition="bottom right",
         textfont=dict(color="#00E5FF", size=12),
-        showlegend=False,
-    )
-)
-
-# شريط مقياس الألوان الجانبي
-fig.add_trace(
-    go.Scatter(
-        x=[None],
-        y=[None],
-        mode="markers",
-        marker=dict(
-            colorscale="RdYlBu_r",
-            cmin=float(np.nanmin(thermal_grid)),
-            cmax=float(np.nanmax(thermal_grid)),
-            colorbar=dict(
-                title="مؤشر الحرارة/الرطوبة",
-                titleside="right",
-            ),
-            showscale=True,
-        ),
-        hoverinfo="none",
         showlegend=False,
     )
 )
