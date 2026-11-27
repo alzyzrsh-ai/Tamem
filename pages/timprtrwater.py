@@ -2,11 +2,11 @@ import streamlit as st
 import numpy as np
 import requests
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageEnhance
 import plotly.graph_objects as go
 
-st.set_page_config(page_title="فروق الحرارة الليلية/النهارية والرطوبة", layout="wide")
-st.title("تحليل فروق الحرارة (ليل/نهار) ومستشعر الرطوبة")
+st.set_page_config(page_title="تحليل فضائي وحراري ورطوبة", layout="wide")
+st.title("الصورة الفضائية وطبقة الحرارة / الرطوبة")
 
 
 def deg2num(lat_deg, lon_deg, zoom):
@@ -25,8 +25,8 @@ def num2deg(xtile, ytile, zoom):
     return lat_deg, lon_deg
 
 
-@st.cache_data(show_spinner="جاري جلب الصورة الفضائية...")
-def fetch_satellite_mosaic(lat, lon, delta, zoom=15, provider="Esri"):
+@st.cache_data(show_spinner="جاري جلب الصورة الفضائية وتحسين وضوحها...")
+def fetch_satellite_mosaic(lat, lon, delta, zoom=16, provider="Esri", enhance_clarity=True):
     lat_min, lat_max = lat - delta, lat + delta
     lon_min, lon_max = lon - delta, lon + delta
 
@@ -36,7 +36,7 @@ def fetch_satellite_mosaic(lat, lon, delta, zoom=15, provider="Esri"):
     x_start, x_end = min(x_min, x_max), max(x_min, x_max)
     y_start, y_end = min(y_min, y_max), max(y_min, y_max)
 
-    max_tiles = 8
+    max_tiles = 10
     if (x_end - x_start + 1) > max_tiles:
         mid_x = (x_start + x_end) // 2
         x_start, x_end = mid_x - max_tiles // 2, mid_x + max_tiles // 2
@@ -48,7 +48,7 @@ def fetch_satellite_mosaic(lat, lon, delta, zoom=15, provider="Esri"):
     rows = y_end - y_start + 1
     tile_size = 256
 
-    mosaic = Image.new("RGB", (cols * tile_size, rows * tile_size), (25, 30, 38))
+    mosaic = Image.new("RGB", (cols * tile_size, rows * tile_size), (20, 24, 30))
     headers = {"User-Agent": "Mozilla/5.0"}
     success_count = 0
 
@@ -60,7 +60,7 @@ def fetch_satellite_mosaic(lat, lon, delta, zoom=15, provider="Esri"):
                 url = f"https://mt1.google.com/vt/lyrs=s&x={tx}&y={ty}&z={zoom}"
 
             try:
-                resp = requests.get(url, headers=headers, timeout=5)
+                resp = requests.get(url, headers=headers, timeout=6)
                 if resp.status_code == 200:
                     tile_img = Image.open(BytesIO(resp.content)).convert("RGB")
                     if tile_img.size != (tile_size, tile_size):
@@ -82,8 +82,13 @@ def fetch_satellite_mosaic(lat, lon, delta, zoom=15, provider="Esri"):
         w, h = mosaic.size
         px0, px1 = int(u0 * w), int(u1 * w)
         py0, py1 = int(v0 * h), int(v1 * h)
-        if px1 > px0 + 10 and py1 > py0 + 10:
+        if px1 > px0 + 20 and py1 > py0 + 20:
             mosaic = mosaic.crop((px0, py0, px1, py1))
+
+    if enhance_clarity and success_count > 0:
+        mosaic = ImageEnhance.Contrast(mosaic).enhance(1.18)
+        mosaic = ImageEnhance.Sharpness(mosaic).enhance(1.35)
+        mosaic = ImageEnhance.Color(mosaic).enhance(1.12)
 
     return mosaic, success_count
 
@@ -118,7 +123,6 @@ def fetch_real_climate_and_moisture(lat, lon):
         soil_m_3_9 = curr.get("soil_moisture_3_to_9cm")
         rel_hum = curr.get("relative_humidity_2m")
 
-        # تحويل رطوبة التربة (م³/م³ عادةً 0.05 - 0.45) إلى نسبة مئوية تقريبية إن توفرت
         if soil_m_0_1 is not None:
             moisture_pct = round(float(np.clip(soil_m_0_1 * 100.0, 0.0, 100.0)), 1)
             moisture_source = "رطوبة التربة السطحية (0-1 سم - Open-Meteo)"
@@ -136,7 +140,6 @@ def fetch_real_climate_and_moisture(lat, lon):
             "delta_t": delta_t_day_night,
             "moisture_pct": moisture_pct,
             "moisture_source": moisture_source,
-            "rel_hum": rel_hum,
         }
     except Exception as e:
         return {
@@ -147,34 +150,31 @@ def fetch_real_climate_and_moisture(lat, lon):
             "delta_t": 14.0,
             "moisture_pct": 25.0,
             "moisture_source": "احتياطي محلي (تعذر الاتصال)",
-            "rel_hum": 30.0,
         }
 
 
 # الشريط الجانبي
 with st.sidebar:
-    st.header("إدخال الإحداثيات والإعدادات")
+    st.header("إدخال الإحداثيات والوضوح")
     lat = st.number_input("خط العرض (Latitude)", value=15.1738, format="%.6f")
     lon = st.number_input("خط الطول (Longitude)", value=44.0873, format="%.6f")
-    delta = st.slider("نطاق التغطية (درجات)", min_value=0.003, max_value=0.025, value=0.010, step=0.002)
-    zoom = st.slider("مستوى وضوح الصورة الفضائية", min_value=13, max_value=17, value=15, step=1)
+    delta = st.slider("نطاق التغطية (درجات)", min_value=0.002, max_value=0.020, value=0.007, step=0.001)
+    zoom = st.slider("مستوى وضوح الصورة الفضائية", min_value=14, max_value=18, value=16, step=1)
     provider = st.selectbox("مصدر الصورة الفضائية", ["Esri", "Google"])
+    enhance_clarity = st.checkbox("تحسين حدة وتباين الصورة الفضائية", value=True)
 
     st.divider()
-    st.subheader("وضع الطبقة على الخريطة")
     layer_mode = st.radio(
-        "اختر الطبقة المعروضة فوق الصورة:",
+        "الطبقة التحليلية فوق الصورة:",
         ["فروق الحرارة (نهار - ليل)", "مستشعر الرطوبة"],
     )
-    opacity = st.slider("شفافية الطبقة", min_value=0.1, max_value=0.9, value=0.52, step=0.05)
+    opacity = st.slider("شفافية الطبقة التحليلية", min_value=0.10, max_value=0.80, value=0.35, step=0.05)
     flow_angle = st.slider("اتجاه التدفق المتوقع (درجة)", min_value=0, max_value=360, value=135, step=5)
 
-# جلب البيانات الحقيقية
 climate = fetch_real_climate_and_moisture(lat, lon)
 if not climate["ok"]:
     st.warning(f"تعذر جلب القراءة الحية حالياً، تم استخدام قيم احتياطية: {climate.get('error', '')}")
 
-# عرض القراءات الحقيقية للموقع
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("حرارة النهار العظمى (°C)", f"{climate['t_day']:.1f}°")
 c2.metric("حرارة الليل الصغرى (°C)", f"{climate['t_night']:.1f}°")
@@ -182,46 +182,42 @@ c3.metric("فارق الحرارة ليل/نهار (ΔT)", f"{climate['delta_t']
 c4.metric("قراءة مستشعر الرطوبة", f"{climate['moisture_pct']:.1f}%")
 st.caption(f"مصدر الرطوبة: {climate['moisture_source']}")
 
-# جلب الصورة الفضائية
 lon_min, lon_max = lon - delta, lon + delta
 lat_min, lat_max = lat - delta, lat + delta
-sat_img, tiles_ok = fetch_satellite_mosaic(lat, lon, delta, zoom=zoom, provider=provider)
+sat_img, tiles_ok = fetch_satellite_mosaic(
+    lat, lon, delta, zoom=zoom, provider=provider, enhance_clarity=enhance_clarity
+)
 
-# بناء شبكة مكانية مبنية على القراءات الحقيقية وتباين السطح البصري
-nx, ny = 120, 120
+# بناء شبكة مكانية مرتبطة بالقراءة الحقيقية وتباين معالم الصورة الفضائية
+nx, ny = 130, 130
 x_vals = np.linspace(lon_min, lon_max, nx)
 y_vals = np.linspace(lat_min, lat_max, ny)
 xx, yy = np.meshgrid(x_vals, y_vals)
 
-# عامل التباين البصري من الصورة الفضائية (الأسطح الداكنة/الصخرية تميل لفارق حراري أعلى)
-sat_resized = sat_img.resize((nx, ny)).convert("L")
-sat_arr = np.asarray(sat_resized, dtype=float) / 255.0
-# قلب الاتجاه الرأسي ليتطابق مع إحداثيات y المتصاعدة نحو الشمال
-sat_arr = np.flipud(sat_arr)
-darkness_factor = 1.0 - sat_arr  # 0 للأسطح الفاتحة، 1 للأسطح الداكنة
+sat_gray = np.asarray(sat_img.resize((nx, ny)).convert("L"), dtype=float) / 255.0
+sat_gray = np.flipud(sat_gray)
+darkness = 1.0 - sat_gray
 
-# تدرج مكانياً متمركز حول النقطة المدخلة
 nx_norm = (xx - lon) / max(delta, 1e-9)
 ny_norm = (yy - lat) / max(delta, 1e-9)
-spatial_wave = np.exp(-(nx_norm**2 + ny_norm**2) / 0.8)
+spatial_wave = np.exp(-(nx_norm**2 + ny_norm**2) / 0.85)
 
 if layer_mode == "فروق الحرارة (نهار - ليل)":
     base_val = climate["delta_t"]
-    # توزيع الفارق الحراري حول القيمة الحقيقية (ΔT) مع أثر التباين السطحي
-    grid_z = np.clip(base_val * (0.75 + 0.45 * darkness_factor + 0.15 * spatial_wave), 0.5, 45.0)
+    grid_z = np.clip(base_val * (0.80 + 0.35 * darkness + 0.12 * spatial_wave), 0.5, 45.0)
     colorscale_name = "RdYlBu_r"
     cbar_title = "ΔT (°C)"
     hover_label = "فارق ليل/نهار"
 else:
     base_val = climate["moisture_pct"]
-    # توزيع مؤشر الرطوبة حول القيمة الحقيقية مع ارتباط عكسي طفيف بالأسطح شديدة الجفاف/القتامة
-    grid_z = np.clip(base_val * (0.75 + 0.35 * sat_arr + 0.15 * spatial_wave), 0.0, 100.0)
+    grid_z = np.clip(base_val * (0.80 + 0.30 * sat_gray + 0.12 * spatial_wave), 0.0, 100.0)
     colorscale_name = "YlGnBu"
     cbar_title = "الرطوبة (%)"
     hover_label = "مستشعر الرطوبة"
 
 fig = go.Figure()
 
+# الطبقة التحليلية الشفافة
 fig.add_trace(
     go.Heatmap(
         x=x_vals,
@@ -286,9 +282,14 @@ if tiles_ok > 0:
     )
 
 fig.update_layout(
-    height=540,
-    margin=dict(l=10, r=10, t=20, b=20),
-    xaxis=dict(title="خط الطول (Longitude)", range=[lon_min, lon_max], showgrid=False),
+    height=520,
+    margin=dict(l=5, r=5, t=15, b=15),
+    xaxis=dict(
+        title="خط الطول (Longitude)",
+        range=[lon_min, lon_max],
+        constrain="domain",
+        showgrid=False,
+    ),
     yaxis=dict(
         title="خط العرض (Latitude)",
         range=[lat_min, lat_max],
@@ -297,6 +298,7 @@ fig.update_layout(
         showgrid=False,
     ),
     paper_bgcolor="#0e1117",
+    plot_bgcolor="#0e1117",
     font=dict(color="white"),
     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
 )
