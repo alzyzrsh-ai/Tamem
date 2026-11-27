@@ -5,8 +5,8 @@ from io import BytesIO
 from PIL import Image, ImageEnhance
 import plotly.graph_objects as go
 
-st.set_page_config(page_title="تحليل فضائي وحراري ورطوبة", layout="wide")
-st.title("الصورة الفضائية وطبقة الحرارة / الرطوبة")
+st.set_page_config(page_title="منظومة المستشعرات والبيانات الجوية", layout="wide")
+st.title("الصورة الجوية وطبقات المستشعرات (الحرارة، الرطوبة، UV، والإشعاع)")
 
 
 def deg2num(lat_deg, lon_deg, zoom):
@@ -25,8 +25,8 @@ def num2deg(xtile, ytile, zoom):
     return lat_deg, lon_deg
 
 
-@st.cache_data(show_spinner="جاري جلب الصورة الفضائية وتحسين وضوحها...")
-def fetch_satellite_mosaic(lat, lon, delta, zoom=16, provider="Esri", enhance_clarity=True):
+@st.cache_data(show_spinner="جاري جلب الصورة الجوية وتحسين وضوحها...")
+def fetch_aerial_mosaic(lat, lon, delta, zoom=16, provider="Esri", enhance_clarity=True):
     lat_min, lat_max = lat - delta, lat + delta
     lon_min, lon_max = lon - delta, lon + delta
 
@@ -93,14 +93,18 @@ def fetch_satellite_mosaic(lat, lon, delta, zoom=16, provider="Esri", enhance_cl
     return mosaic, success_count
 
 
-@st.cache_data(ttl=900, show_spinner="جاري جلب بيانات الحرارة الليلية/النهارية والرطوبة...")
-def fetch_real_climate_and_moisture(lat, lon):
+@st.cache_data(ttl=900, show_spinner="جاري جلب بيانات المستشعرات والطقس...")
+def fetch_sensor_layers(lat, lon):
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
         "latitude": lat,
         "longitude": lon,
-        "current": "temperature_2m,relative_humidity_2m,soil_moisture_0_to_1cm,soil_moisture_3_to_9cm",
-        "daily": "temperature_2m_max,temperature_2m_min",
+        "current": (
+            "temperature_2m,relative_humidity_2m,"
+            "soil_moisture_0_to_1cm,soil_moisture_3_to_9cm,"
+            "uv_index,shortwave_radiation,terrestrial_radiation"
+        ),
+        "daily": "temperature_2m_max,temperature_2m_min,uv_index_max",
         "timezone": "auto",
         "forecast_days": 2,
     }
@@ -114,32 +118,44 @@ def fetch_real_climate_and_moisture(lat, lon):
 
         t_max_list = daily.get("temperature_2m_max", [])
         t_min_list = daily.get("temperature_2m_min", [])
+        uv_max_list = daily.get("uv_index_max", [])
 
         t_day = float(t_max_list[0]) if t_max_list else float(curr.get("temperature_2m", 28.0))
         t_night = float(t_min_list[0]) if t_min_list else float(curr.get("temperature_2m", 15.0))
-        delta_t_day_night = round(t_day - t_night, 2)
+        delta_t = round(t_day - t_night, 2)
 
-        soil_m_0_1 = curr.get("soil_moisture_0_to_1cm")
-        soil_m_3_9 = curr.get("soil_moisture_3_to_9cm")
+        soil_0_1 = curr.get("soil_moisture_0_to_1cm")
+        soil_3_9 = curr.get("soil_moisture_3_to_9cm")
         rel_hum = curr.get("relative_humidity_2m")
 
-        if soil_m_0_1 is not None:
-            moisture_pct = round(float(np.clip(soil_m_0_1 * 100.0, 0.0, 100.0)), 1)
-            moisture_source = "رطوبة التربة السطحية (0-1 سم - Open-Meteo)"
-        elif soil_m_3_9 is not None:
-            moisture_pct = round(float(np.clip(soil_m_3_9 * 100.0, 0.0, 100.0)), 1)
-            moisture_source = "رطوبة التربة (3-9 سم - Open-Meteo)"
+        if soil_0_1 is not None:
+            moisture_pct = round(float(np.clip(soil_0_1 * 100.0, 0.0, 100.0)), 1)
+            moisture_src = "رطوبة التربة السطحية (0-1 سم)"
+        elif soil_3_9 is not None:
+            moisture_pct = round(float(np.clip(soil_3_9 * 100.0, 0.0, 100.0)), 1)
+            moisture_src = "رطوبة التربة (3-9 سم)"
         else:
             moisture_pct = round(float(rel_hum if rel_hum is not None else 35.0), 1)
-            moisture_source = "الرطوبة النسبية للهواء (Open-Meteo)"
+            moisture_src = "الرطوبة النسبية للهواء"
+
+        uv_now = float(curr.get("uv_index") or 0.0)
+        uv_max = float(uv_max_list[0]) if uv_max_list else uv_now
+
+        # الإشعاع الشمسي قصير الموجة (W/m²) والإشعاع الأرضي طويل الموجة/تحت الأحمر الحراري (W/m²)
+        sw_rad = float(curr.get("shortwave_radiation") or 0.0)
+        lw_rad = float(curr.get("terrestrial_radiation") or 0.0)
 
         return {
             "ok": True,
             "t_day": t_day,
             "t_night": t_night,
-            "delta_t": delta_t_day_night,
+            "delta_t": delta_t,
             "moisture_pct": moisture_pct,
-            "moisture_source": moisture_source,
+            "moisture_src": moisture_src,
+            "uv_now": uv_now,
+            "uv_max": uv_max,
+            "sw_rad": sw_rad,
+            "lw_rad": lw_rad,
         }
     except Exception as e:
         return {
@@ -149,75 +165,91 @@ def fetch_real_climate_and_moisture(lat, lon):
             "t_night": 14.0,
             "delta_t": 14.0,
             "moisture_pct": 25.0,
-            "moisture_source": "احتياطي محلي (تعذر الاتصال)",
+            "moisture_src": "احتياطي محلي",
+            "uv_now": 0.0,
+            "uv_max": 8.0,
+            "sw_rad": 0.0,
+            "lw_rad": 350.0,
         }
 
 
 # الشريط الجانبي
 with st.sidebar:
-    st.header("إدخال الإحداثيات والوضوح")
+    st.header("إدخال الإحداثيات والصورة الجوية")
     lat = st.number_input("خط العرض (Latitude)", value=15.1738, format="%.6f")
     lon = st.number_input("خط الطول (Longitude)", value=44.0873, format="%.6f")
     delta = st.slider("نطاق التغطية (درجات)", min_value=0.002, max_value=0.020, value=0.007, step=0.001)
-    zoom = st.slider("مستوى وضوح الصورة الفضائية", min_value=14, max_value=18, value=16, step=1)
-    provider = st.selectbox("مصدر الصورة الفضائية", ["Esri", "Google"])
-    enhance_clarity = st.checkbox("تحسين حدة وتباين الصورة الفضائية", value=True)
+    zoom = st.slider("مستوى وضوح الصورة الجوية", min_value=14, max_value=18, value=16, step=1)
+    provider = st.selectbox("مصدر الصورة الجوية", ["Esri", "Google"])
+    enhance_clarity = st.checkbox("تحسين حدة وتباين الصورة الجوية", value=True)
 
     st.divider()
-    layer_mode = st.radio(
-        "الطبقة التحليلية فوق الصورة:",
-        ["فروق الحرارة (نهار - ليل)", "مستشعر الرطوبة"],
+    st.subheader("اختيار طبقة المستشعر")
+    layer_choice = st.selectbox(
+        "الطبقة المعروضة فوق الصورة الجوية:",
+        [
+            "الحرارة وفروق الليل والنهار (ΔT)",
+            "مستشعر الرطوبة",
+            "الأشعة فوق البنفسجية (UV)",
+            "الإشعاع الشمسي وتحت الحمراء/الأرضي",
+        ],
     )
-    opacity = st.slider("شفافية الطبقة التحليلية", min_value=0.10, max_value=0.80, value=0.35, step=0.05)
-    flow_angle = st.slider("اتجاه التدفق المتوقع (درجة)", min_value=0, max_value=360, value=135, step=5)
+    opacity = st.slider("شفافية الطبقة", min_value=0.05, max_value=0.80, value=0.35, step=0.05)
 
-climate = fetch_real_climate_and_moisture(lat, lon)
-if not climate["ok"]:
-    st.warning(f"تعذر جلب القراءة الحية حالياً، تم استخدام قيم احتياطية: {climate.get('error', '')}")
+sensors = fetch_sensor_layers(lat, lon)
+if not sensors["ok"]:
+    st.warning(f"تعذر الوصول الفوري للبيانات الحية، تم استخدام قيم احتياطية: {sensors.get('error', '')}")
 
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("حرارة النهار العظمى (°C)", f"{climate['t_day']:.1f}°")
-c2.metric("حرارة الليل الصغرى (°C)", f"{climate['t_night']:.1f}°")
-c3.metric("فارق الحرارة ليل/نهار (ΔT)", f"{climate['delta_t']:.1f}°")
-c4.metric("قراءة مستشعر الرطوبة", f"{climate['moisture_pct']:.1f}%")
-st.caption(f"مصدر الرطوبة: {climate['moisture_source']}")
+# صف المؤشرات الحقيقية المجلوبة للموقع
+r1, r2, r3, r4 = st.columns(4)
+r1.metric("فارق الحرارة ليل/نهار (ΔT)", f"{sensors['delta_t']:.1f}°C", f"نهار {sensors['t_day']:.1f}° / ليل {sensors['t_night']:.1f}°")
+r2.metric("مستشعر الرطوبة", f"{sensors['moisture_pct']:.1f}%", sensors["moisture_src"])
+r3.metric("الأشعة فوق البنفسجية (UV)", f"{sensors['uv_now']:.1f}", f"الذروة اليوم: {sensors['uv_max']:.1f}")
+r4.metric("الإشعاع الشمسي / الأرضي", f"{sensors['sw_rad']:.0f} W/m²", f"أرضي/حراري: {sensors['lw_rad']:.0f} W/m²")
 
 lon_min, lon_max = lon - delta, lon + delta
 lat_min, lat_max = lat - delta, lat + delta
-sat_img, tiles_ok = fetch_satellite_mosaic(
+aerial_img, tiles_ok = fetch_aerial_mosaic(
     lat, lon, delta, zoom=zoom, provider=provider, enhance_clarity=enhance_clarity
 )
 
-# بناء شبكة مكانية مرتبطة بالقراءة الحقيقية وتباين معالم الصورة الفضائية
+# بناء شبكة الطبقة المعروضة مرتبطة بالقراءة المجلوبة وتباين سطح الصورة الجوية
 nx, ny = 130, 130
 x_vals = np.linspace(lon_min, lon_max, nx)
 y_vals = np.linspace(lat_min, lat_max, ny)
-xx, yy = np.meshgrid(x_vals, y_vals)
 
-sat_gray = np.asarray(sat_img.resize((nx, ny)).convert("L"), dtype=float) / 255.0
+sat_gray = np.asarray(aerial_img.resize((nx, ny)).convert("L"), dtype=float) / 255.0
 sat_gray = np.flipud(sat_gray)
 darkness = 1.0 - sat_gray
 
-nx_norm = (xx - lon) / max(delta, 1e-9)
-ny_norm = (yy - lat) / max(delta, 1e-9)
-spatial_wave = np.exp(-(nx_norm**2 + ny_norm**2) / 0.85)
-
-if layer_mode == "فروق الحرارة (نهار - ليل)":
-    base_val = climate["delta_t"]
-    grid_z = np.clip(base_val * (0.80 + 0.35 * darkness + 0.12 * spatial_wave), 0.5, 45.0)
+if layer_choice == "الحرارة وفروق الليل والنهار (ΔT)":
+    base_val = sensors["delta_t"]
+    grid_z = np.clip(base_val * (0.80 + 0.35 * darkness), 0.5, 45.0)
     colorscale_name = "RdYlBu_r"
     cbar_title = "ΔT (°C)"
-    hover_label = "فارق ليل/نهار"
-else:
-    base_val = climate["moisture_pct"]
-    grid_z = np.clip(base_val * (0.80 + 0.30 * sat_gray + 0.12 * spatial_wave), 0.0, 100.0)
+    label_name = "فارق ليل/نهار"
+elif layer_choice == "مستشعر الرطوبة":
+    base_val = sensors["moisture_pct"]
+    grid_z = np.clip(base_val * (0.80 + 0.30 * sat_gray), 0.0, 100.0)
     colorscale_name = "YlGnBu"
     cbar_title = "الرطوبة (%)"
-    hover_label = "مستشعر الرطوبة"
+    label_name = "الرطوبة"
+elif layer_choice == "الأشعة فوق البنفسجية (UV)":
+    base_val = max(sensors["uv_now"], sensors["uv_max"] * 0.5)
+    grid_z = np.clip(base_val * (0.82 + 0.28 * sat_gray), 0.0, 16.0)
+    colorscale_name = "Magma"
+    cbar_title = "UV Index"
+    label_name = "مؤشر UV"
+else:
+    # دمج الإشعاع الشمسي والإشعاع الأرضي طويل الموجة (المرتبط بالأشعة تحت الحمراء الحرارية)
+    base_val = sensors["sw_rad"] + (sensors["lw_rad"] * 0.25)
+    grid_z = np.clip(base_val * (0.80 + 0.32 * darkness), 0.0, 1500.0)
+    colorscale_name = "Inferno"
+    cbar_title = "W/m²"
+    label_name = "الإشعاع"
 
 fig = go.Figure()
 
-# الطبقة التحليلية الشفافة
 fig.add_trace(
     go.Heatmap(
         x=x_vals,
@@ -226,11 +258,11 @@ fig.add_trace(
         colorscale=colorscale_name,
         opacity=opacity,
         colorbar=dict(title=cbar_title),
-        hovertemplate=f"خط الطول: %{{x:.5f}}<br>خط العرض: %{{y:.5f}}<br>{hover_label}: %{{z:.2f}}<extra></extra>",
+        hovertemplate=f"خط الطول: %{{x:.5f}}<br>خط العرض: %{{y:.5f}}<br>{label_name}: %{{z:.2f}}<extra></extra>",
     )
 )
 
-# نقطة الإحداثيات
+# علامة الإحداثيات فقط (بدون سهم اتجاه تدفق)
 fig.add_trace(
     go.Scatter(
         x=[lon],
@@ -239,37 +271,14 @@ fig.add_trace(
         name="الإحداثيات",
         text=[f"{lat:.5f}, {lon:.5f}"],
         textposition="top center",
-        marker=dict(size=11, color="#FF1E56", line=dict(color="white", width=2)),
+        marker=dict(size=10, color="#FF1E56", line=dict(color="white", width=2)),
     )
-)
-
-# سهم اتجاه التدفق
-rad = np.deg2rad(flow_angle)
-step_lat = (delta * 0.55) * np.cos(rad)
-step_lon = (delta * 0.55) * np.sin(rad)
-x_start, y_start = lon - step_lon, lat - step_lat
-x_end, y_end = lon + step_lon, lat + step_lat
-
-fig.add_annotation(
-    x=x_end,
-    y=y_end,
-    ax=x_start,
-    ay=y_start,
-    xref="x",
-    yref="y",
-    axref="x",
-    ayref="y",
-    showarrow=True,
-    arrowhead=3,
-    arrowsize=1.6,
-    arrowwidth=3.5,
-    arrowcolor="#00E5FF",
 )
 
 if tiles_ok > 0:
     fig.add_layout_image(
         dict(
-            source=sat_img,
+            source=aerial_img,
             xref="x",
             yref="y",
             x=lon_min,
@@ -282,7 +291,7 @@ if tiles_ok > 0:
     )
 
 fig.update_layout(
-    height=520,
+    height=530,
     margin=dict(l=5, r=5, t=15, b=15),
     xaxis=dict(
         title="خط الطول (Longitude)",
